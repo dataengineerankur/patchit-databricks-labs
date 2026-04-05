@@ -1,0 +1,23 @@
+# Merge into ~/.snowflake/connections.toml (Snowflake CLI / Cortex Code).
+# chmod 600 ~/.snowflake/connections.toml
+#
+# Account identifier: Snowsight → Administration → Accounts → your account
+# → "Account identifier" (e.g. ORGNAME-ACCOUNTNAME).
+# Do not commit real passwords or PATs.
+
+[connections.secondary_lab]
+account = "WBZTWSY-KH99814"
+user = "PATCHIT"
+warehouse = "COMPUTE_WH"
+role = "ACCOUNTADMIN"
+# database = "SOME_DB"
+# schema = "PUBLIC"
+
+# Authentication: pick ONE approach.
+
+# A) Browser SSO (typical for laptops)
+authenticator = "externalbrowser"
+
+# B) Programmatic Access Token — comment out externalbrowser and use:
+# authenticator = "snowflake"
+# password = "<PAT from Snowsight>"
