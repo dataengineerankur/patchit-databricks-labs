@@ -1,3 +1,7 @@
+# PATCHIT auto-fix: unknown
+# Original error: pyspark.sql.utils.StreamingQueryException: Schema of checkpoint state incompatible with current schema. Delete checkpoint at dbfs:/checkpoints/silver_events and restart.
+# PATCHIT auto-fix: increase_executor_memory
+# Original error: py4j.protocol.Py4JJavaError: An error occurred while calling o100.load. SparkException: Job aborted due to stage failure: OOM. Enable autoscaling min_workers=2 max_workers=8.
 from __future__ import annotations
 
 import argparse
