@@ -61,3 +61,8 @@ if __name__ == "__main__":
         {"id": 2, "event_ts": None, "status": "ok", "value": 2.5},
     ]
     print(json.dumps(run_pipeline(sample), indent=2))
+
+# PATCHIT: increase executor memory to prevent OOM
+spark.conf.set('spark.executor.memory', '16g')  # was: 8g
+spark.conf.set('spark.driver.memory', '8g')  # was: 4g
+spark.conf.set('spark.sql.shuffle.partitions', '400')  # was: 200
