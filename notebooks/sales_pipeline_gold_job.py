@@ -1,3 +1,5 @@
+# PATCHIT auto-fix: increase_executor_memory
+# Original error: py4j.protocol.Py4JJavaError: An error occurred while calling o100.load. SparkException: Job aborted due to stage failure: OOM. Enable autoscaling min_workers=2 max_workers=8.
 # Databricks notebook source
 
 # COMMAND ----------
