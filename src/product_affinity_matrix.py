@@ -619,7 +619,7 @@ def prepare_als_ready_view(encoded_df: DataFrame) -> DataFrame:
     renamed = encoded_df.withColumnRenamed("product_id_encoded", "item")
     return renamed.select(
         F.col("user_id_encoded").alias("user"),
-        F.col("product_id_encoded"),            # still references pre-rename name
+        F.col("item"),
         F.col("implicit_rating").alias("rating"),
     )
 
