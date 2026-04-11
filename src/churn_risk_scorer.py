@@ -217,6 +217,8 @@ def compute_days_active(signup_date) -> Optional[float]:
     Returns the number of days between signup and today.
     Used downstream for the 'customer_lifetime' feature.
     """
+    if signup_date is None:
+        return None
     return float((datetime.now() - signup_date).days)
 
 
