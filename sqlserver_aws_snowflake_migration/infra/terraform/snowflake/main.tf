@@ -117,3 +117,42 @@ resource "snowflake_pipe" "glue_raw" {
   EOT
   auto_ingest = false
 }
+
+# Pipeline observability: one row per DAG run written by the Airflow pipeline task.
+resource "snowflake_table" "gold_migration_metadata" {
+  name     = "MIGRATION_METADATA"
+  database = snowflake_database.migration.name
+  schema   = snowflake_schema.gold.name
+  comment  = "Pipeline run audit — source DB, row counts, load timestamps per DAG execution"
+
+  column {
+    name    = "RUN_ID"
+    type    = "VARCHAR(64)"
+    comment = "Airflow dag_run.run_id"
+  }
+  column {
+    name    = "SOURCE_DB"
+    type    = "VARCHAR(128)"
+    comment = "SQL Server database name (e.g. SnowConvertStressDB)"
+  }
+  column {
+    name    = "PIPELINE_STAGE"
+    type    = "VARCHAR(32)"
+    comment = "RAW | BRONZE | SILVER | GOLD"
+  }
+  column {
+    name    = "ROWS_LOADED"
+    type    = "NUMBER(18,0)"
+    comment = "Row count written in this stage for this run"
+  }
+  column {
+    name    = "LOADED_AT"
+    type    = "TIMESTAMP_NTZ(9)"
+    comment = "UTC timestamp when this row was inserted"
+  }
+  column {
+    name    = "STATUS"
+    type    = "VARCHAR(16)"
+    comment = "SUCCESS | FAILED | PARTIAL"
+  }
+}

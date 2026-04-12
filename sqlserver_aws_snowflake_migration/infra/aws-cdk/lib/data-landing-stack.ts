@@ -22,12 +22,23 @@ export class DataLandingStack extends cdk.Stack {
     super(scope, id, props);
     const p = props.projectName;
 
+    // Lifecycle rule: move Parquet files to Glacier after 90 days, expire after 365
+    const parquetLifecycle: s3.LifecycleRule = {
+      id: "parquet-tiering",
+      enabled: true,
+      transitions: [
+        { storageClass: s3.StorageClass.GLACIER, transitionAfter: cdk.Duration.days(90) },
+      ],
+      expiration: cdk.Duration.days(365),
+    };
+
     this.dmsBucket = new s3.Bucket(this, "DmsMssqlBucket", {
       encryption: s3.BucketEncryption.S3_MANAGED,
       versioned: true,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       enforceSSL: true,
       removalPolicy: cdk.RemovalPolicy.RETAIN,
+      lifecycleRules: [parquetLifecycle],
     });
 
     this.glueBucket = new s3.Bucket(this, "GlueMssqlBucket", {
@@ -36,6 +47,7 @@ export class DataLandingStack extends cdk.Stack {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       enforceSSL: true,
       removalPolicy: cdk.RemovalPolicy.RETAIN,
+      lifecycleRules: [parquetLifecycle],
     });
 
     this.snsDmsTopic = new sns.Topic(this, "SnowpipeDmsTopic", {
