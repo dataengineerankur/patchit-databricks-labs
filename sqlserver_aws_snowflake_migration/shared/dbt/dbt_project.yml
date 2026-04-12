@@ -1,0 +1,19 @@
+name: "mssql_migration"
+version: "1.0.0"
+config-version: 2
+profile: "mssql_migration"
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+
+models:
+  mssql_migration:
+    bronze:
+      +schema: BRONZE
+      +materialized: view
+    silver:
+      +schema: SILVER
+      +materialized: view
+    gold:
+      +schema: GOLD
+      +materialized: table

@@ -1,0 +1,8 @@
+version: 2
+sources:
+  - name: raw_mssql
+    database: "{{ target.database }}"
+    schema: RAW_MSSQL
+    tables:
+      - name: DMS_CUSTOMERS
+        description: "Landing from Snowpipe (DMS or Glue path — use separate RAW tables in prod)"

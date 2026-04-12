@@ -1,0 +1,145 @@
+# CDK (AWS) + Terraform (Snowflake) for sqlserver_aws_snowflake_migration
+#
+# There is no AWS CodeBuild here: each job runs on GitHub-hosted runners (ubuntu-latest).
+# Steps install Node/npm, run `cdk deploy`, install Terraform, and run `terraform apply` directly
+# on that VM after assuming an AWS role via OIDC. Same outcome as CodeBuild, different executor.
+#
+# Setup (once per GitHub repo):
+# 1. AWS: create an IAM OIDC provider + role trust for GitHub; grant:
+#    - CloudFormation, CDK bootstrap assets, IAM (scoped), S3, Secrets Manager GetSecretValue on <PROJECT>/snowflake/creds,
+#    - S3 read/write on TF_STATE_BUCKET (S3 bucket in CDK stack *-Cicd — Terraform remote state only, no CodeCommit).
+# 2. GitHub repo secrets:
+#    - AWS_ROLE_ARN        — role to assume via OIDC
+#    - AWS_REGION          — e.g. us-east-1
+#    - MSSQL_PROJECT_NAME  — must match CDK context projectName (default patchit-mssql-migration)
+#    - TF_STATE_BUCKET     — CloudFormation output TfStateBucketName from stack patchit-mssql-migration-Cicd (or your projectName-Cicd)
+# 3. aws-cdk: commit package-lock.json (run npm install locally) so npm ci works.
+#
+# PRs: synth + terraform validate (no AWS apply).
+# merge to main: cdk deploy --all, then terraform apply (reads Snowflake creds from Secrets Manager).
+
+name: MSSQL migration — CDK + Snowflake TF
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "sqlserver_aws_snowflake_migration/**"
+      - ".github/workflows/mssql-migration-infra.yml"
+  push:
+    branches: [main, master]
+    paths:
+      - "sqlserver_aws_snowflake_migration/**"
+      - ".github/workflows/mssql-migration-infra.yml"
+
+env:
+  CDK_DIR: sqlserver_aws_snowflake_migration/infra/aws-cdk
+  TF_DIR: sqlserver_aws_snowflake_migration/infra/terraform/snowflake
+
+jobs:
+  validate-pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.CDK_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: sqlserver_aws_snowflake_migration/infra/aws-cdk/package-lock.json
+
+      - name: CDK synth
+        run: |
+          if [ ! -f package-lock.json ]; then
+            echo "Missing package-lock.json — run npm install in infra/aws-cdk and commit the lockfile."
+            exit 1
+          fi
+          npm ci
+          npx cdk synth
+
+      - name: Terraform fmt + validate
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      - run: terraform fmt -check -recursive
+        working-directory: ${{ env.TF_DIR }}
+
+      - run: terraform init -backend=false && terraform validate
+        working-directory: ${{ env.TF_DIR }}
+
+  deploy-main:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: sqlserver_aws_snowflake_migration/infra/aws-cdk/package-lock.json
+
+      - name: CDK deploy (all stacks in app)
+        working-directory: ${{ env.CDK_DIR }}
+        env:
+          MSSQL_PROJECT_NAME: ${{ secrets.MSSQL_PROJECT_NAME }}
+        run: |
+          if [ ! -f package-lock.json ]; then
+            echo "Missing package-lock.json — run npm install in infra/aws-cdk and commit the lockfile."
+            exit 1
+          fi
+          npm ci
+          P="${MSSQL_PROJECT_NAME:-patchit-mssql-migration}"
+          npx cdk deploy --all --require-approval never -c "projectName=${P}"
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      - name: Terraform apply (Snowflake)
+        working-directory: ${{ env.TF_DIR }}
+        env:
+          MSSQL_PROJECT_NAME: ${{ secrets.MSSQL_PROJECT_NAME }}
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+          AWS_REGION_SECRET: ${{ secrets.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          P="${MSSQL_PROJECT_NAME:-patchit-mssql-migration}"
+          CREDS=$(aws secretsmanager get-secret-value --secret-id "${P}/snowflake/creds" --query SecretString --output text)
+          # Snowflake provider reads SNOWFLAKE_* env vars automatically, overriding the profile.
+          export SNOWFLAKE_ACCOUNT="$(echo "$CREDS" | jq -r .account)"
+          export SNOWFLAKE_USER="$(echo "$CREDS" | jq -r .user)"
+          export SNOWFLAKE_ROLE="$(echo "$CREDS" | jq -r .role)"
+          export SNOWFLAKE_PASSWORD="$(echo "$CREDS" | jq -r .password)"
+          export SNOWFLAKE_REGION="$(echo "$CREDS" | jq -r '.snowflake_region // "us-east-1"')"
+          # Bucket + IAM role still go in as TF_VARs (they are not Snowflake provider settings)
+          export TF_VAR_aws_dms_bucket="$(echo "$CREDS" | jq -r .dms_bucket)"
+          export TF_VAR_aws_glue_bucket="$(echo "$CREDS" | jq -r .glue_bucket)"
+          export TF_VAR_aws_storage_integration_role_arn="$(echo "$CREDS" | jq -r .storage_iam_role_arn)"
+          echo "::add-mask::${SNOWFLAKE_PASSWORD}"
+          terraform init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=snowflake/mssql-migration.tfstate" \
+            -backend-config="region=${AWS_REGION_SECRET}" \
+            -backend-config="encrypt=true"
+          terraform apply -input=false -auto-approve

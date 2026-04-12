@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SQL Server → AWS → Snowflake — Migration Design</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+:root{
+  --bg:#070b14;--bg2:#0d1424;--surface:#1a2235;--border:rgba(255,255,255,.08);
+  --text:#e2e8f0;--muted:#94a3b8;--cyan:#22d3ee;--purple:#a78bfa;--green:#4ade80;
+  --amber:#fbbf24;--pink:#f472b6;--blue:#60a5fa;
+  --grad:linear-gradient(135deg,#22d3ee,#a78bfa 55%,#f472b6);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;line-height:1.55;font-size:15px}
+nav{position:sticky;top:0;z-index:50;background:rgba(7,11,20,.95);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);padding:14px 28px;display:flex;align-items:center;gap:16px}
+.logo{width:36px;height:36px;border-radius:10px;background:var(--grad);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;color:#000}
+h1{font-size:18px;font-weight:700;background:var(--grad);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.nav-links{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
+.nav-links a{color:var(--muted);text-decoration:none;font-size:12px;font-weight:500}
+.nav-links a:hover{color:var(--cyan)}
+main{max-width:1100px;margin:0 auto;padding:32px 24px 80px}
+h2{font-size:22px;font-weight:700;margin:36px 0 12px;color:var(--text)}
+h3{font-size:16px;font-weight:600;margin:24px 0 8px;color:var(--cyan)}
+p{margin-bottom:12px;color:var(--muted)}
+ul{margin:8px 0 16px 22px;color:var(--muted)}
+li{margin-bottom:6px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px;margin:16px 0}
+.card h3{margin-top:0}
+.tag{display:inline-block;padding:3px 10px;border-radius:6px;font-size:11px;font-weight:600;margin:2px 4px 2px 0}
+.tag-dms{background:rgba(34,211,238,.12);color:var(--cyan);border:1px solid rgba(34,211,238,.25)}
+.tag-glue{background:rgba(167,139,250,.12);color:var(--purple);border:1px solid rgba(167,139,250,.25)}
+.tag-shared{background:rgba(74,222,128,.1);color:var(--green);border:1px solid rgba(74,222,128,.2)}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:16px 0}
+th,td{border:1px solid var(--border);padding:10px 12px;text-align:left}
+th{background:var(--bg2);color:var(--text);font-weight:600}
+td{color:var(--muted)}
+code{font-family:"JetBrains Mono",monospace;font-size:12px;background:rgba(255,255,255,.06);padding:2px 6px;border-radius:4px;color:var(--cyan)}
+.mermaid{background:var(--bg2);border-radius:12px;padding:20px;margin:16px 0;border:1px solid var(--border)}
+.callout{border-left:3px solid var(--amber);padding:12px 16px;background:rgba(251,191,36,.06);margin:16px 0;border-radius:0 10px 10px 0;font-size:13px;color:var(--muted)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:800px){.grid2{grid-template-columns:1fr}}
+footer{text-align:center;padding:40px;color:var(--muted);font-size:12px;border-top:1px solid var(--border);margin-top:48px}
+</style>
+</head>
+<body>
+<nav>
+  <div class="logo">MS</div>
+  <h1>SQL Server → AWS → Snowflake</h1>
+  <div class="nav-links">
+    <a href="#summary">Summary</a>
+    <a href="#approach-a">DMS Path</a>
+    <a href="#approach-b">Glue Path</a>
+    <a href="#shared">Shared</a>
+    <a href="#compare">Compare</a>
+    <a href="#repo">Repository</a>
+  </div>
+</nav>
+
+<main>
+<section id="summary">
+  <h2>Architecture overview</h2>
+  <p><strong>Source:</strong> Four SQL Server databases provisioned by <code>sqlserver_migration_test/</code> — <code>SnowConvertStressDB</code> (rich stress objects) plus <code>LabERP_DB</code>, <code>LabCRM_DB</code>, <code>LabInventory_DB</code> (each with multiple tables, stored procedures, and triggers).</p>
+  <p><strong>Goal:</strong> Replicate <em>data</em> to Snowflake through two <em>isolated</em> S3 buckets, then unify on Snowpipe → RAW → dbt (bronze → silver → gold) orchestrated by Airflow. Logic in procedures/triggers is <strong>not</strong> lifted by DMS/Glue; it is re-implemented in dbt/Snowflake or apps.</p>
+  <div class="callout">
+    <strong>Bucket isolation:</strong> <code>*-mssql-dms-*</code> is only for DMS. <code>*-mssql-glue-*</code> is only for Glue. Never share one bucket for both — simplifies IAM, Snowpipe event routing, cost attribution, and blast-radius.
+  </div>
+</section>
+
+<section id="approach-a">
+  <h2>Approach 1 — AWS DMS → S3 → Snowpipe</h2>
+  <span class="tag tag-dms">CDC-capable</span><span class="tag tag-dms">Managed replication</span>
+  <div class="mermaid">
+flowchart LR
+  subgraph src["SQL Server"]
+    DB1[(SnowConvertStressDB)]
+    DB2[(LabERP_DB)]
+    DB3[(LabCRM_DB)]
+    DB4[(LabInventory_DB)]
+  end
+  DMS[AWS DMS Task]
+  S3A[(S3 DMS bucket)]
+  SNS[SNS / SQS]
+  PIPE[Snowpipe]
+  RAW[(RAW_MSSQL)]
+  DBT[dbt bronze→silver→gold]
+  AF[Airflow]
+
+  DB1 & DB2 & DB3 & DB4 --> DMS
+  DMS -->|Parquet / CSV| S3A
+  S3A --> SNS
+  SNS --> PIPE
+  PIPE --> RAW
+  RAW --> DBT --> AF
+  </div>
+  <div class="card">
+    <h3>Why DMS is efficient & scalable</h3>
+    <ul>
+      <li><strong>Operational cost:</strong> No Spark cluster to tune; pay replication instance + data transfer. Good for steady CDC.</li>
+      <li><strong>Scale:</strong> Horizontal scaling via larger replication instance; table-level parallel load.</li>
+      <li><strong>Fit:</strong> Best when schema is stable and you want near-real-time mirrors with minimal code.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="approach-b">
+  <h2>Approach 2 — AWS Glue → S3 → Snowpipe</h2>
+  <span class="tag tag-glue">Spark transforms</span><span class="tag tag-glue">Custom partitioning</span>
+  <div class="mermaid">
+flowchart LR
+  subgraph src2["SQL Server"]
+    DB[(All lab DBs)]
+  end
+  GJ[Glue Job PySpark]
+  S3B[(S3 Glue bucket)]
+  SNS2[SNS / SQS]
+  PIPE2[Snowpipe]
+  RAW2[(RAW_MSSQL)]
+  DBT2[dbt layers]
+  AF2[Airflow]
+
+  DB -->|JDBC| GJ
+  GJ -->|Parquet partitions| S3B
+  S3B --> SNS2
+  SNS2 --> PIPE2
+  PIPE2 --> RAW2
+  RAW2 --> DBT2 --> AF2
+  </div>
+  <div class="card">
+    <h3>Why Glue can save cost (selectively)</h3>
+    <ul>
+      <li><strong>Burst ETL:</strong> Pay only when the job runs (DPU × minutes). For hourly/daily batches, often cheaper than 24×7 DMS.</li>
+      <li><strong>Heavy prep:</strong> Dedupe, masking, joins across tables before lake landing — fewer bad rows in RAW.</li>
+      <li><strong>Trade-off:</strong> You own code, drivers, retries, and incremental logic (bookmarks / watermark columns).</li>
+    </ul>
+  </div>
+</section>
+
+<section id="shared">
+  <h2>Shared downstream (identical for both paths)</h2>
+  <span class="tag tag-shared">Snowpipe</span><span class="tag tag-shared">dbt</span><span class="tag tag-shared">Airflow</span>
+  <div class="mermaid">
+flowchart TB
+  subgraph aws["AWS"]
+    B1[DMS bucket]
+    B2[Glue bucket]
+  end
+  SF[Storage integration + stages]
+  RAW[RAW_MSSQL tables]
+  BR[BRONZE views]
+  SV[SILVER views]
+  GD[GOLD tables]
+
+  B1 --> SF
+  B2 --> SF
+  SF --> RAW --> BR --> SV --> GD
+  </div>
+  <p>Implementations live under <code>sqlserver_aws_snowflake_migration/shared/</code>: Snowflake SQL (stages, file formats, pipes), dbt project (bronze/silver/gold), and an Airflow DAG mirroring the pattern in <code>dms-snowpipe-dbt-airflow</code>.</p>
+</section>
+
+<section id="compare">
+  <h2>Side-by-side</h2>
+  <table>
+    <thead><tr><th>Dimension</th><th>DMS → S3</th><th>Glue → S3</th></tr></thead>
+    <tbody>
+      <tr><td>Incremental</td><td>Native CDC (with SQL Server setup)</td><td>Bookmarks / custom watermarks</td></tr>
+      <tr><td>Transform before S3</td><td>Limited (DMS transformations)</td><td>Full Spark/SQL</td></tr>
+      <tr><td>Ops burden</td><td>Lower</td><td>Higher</td></tr>
+      <tr><td>Steady high volume</td><td>Often better TCO</td><td>May need always-on scheduling</td></tr>
+      <tr><td>Irregular / heavy batches</td><td>Replication instance idle cost</td><td>Often better burst economics</td></tr>
+      <tr><td>S3 bucket</td><td><code>project-mssql-dms-&lt;id&gt;</code></td><td><code>project-mssql-glue-&lt;id&gt;</code></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="repo">
+  <h2>Repository map</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3>SQL Server lab</h3>
+      <p><code>repo_projects/sqlserver_migration_test/</code></p>
+      <ul>
+        <li><code>sql/01*.sql</code> — databases</li>
+        <li><code>sql/02–09</code> — SnowConvertStressDB depth</li>
+        <li><code>sql/20–22</code> — ERP / CRM / Inventory DBs</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Migration reference</h3>
+      <p><code>repo_projects/sqlserver_aws_snowflake_migration/</code></p>
+      <ul>
+        <li><code>approach_dms/terraform/</code> — DMS-only bucket</li>
+        <li><code>approach_glue/</code> — Glue script + bucket TF</li>
+        <li><code>shared/snowflake/</code> — stages & pipes</li>
+        <li><code>shared/dbt/</code> — bronze/silver/gold</li>
+        <li><code>shared/airflow/dags/</code> — orchestration</li>
+      </ul>
+    </div>
+  </div>
+  <p><strong>Reference pipeline:</strong> <code>dms-snowpipe-dbt-airflow/</code> demonstrates the same Snowpipe + dbt + Airflow shape for Postgres; swap the source engine and S3 key layout for SQL Server.</p>
+</section>
+
+</main>
+<footer>
+  Patchit / migration reference — open this file as <code>file:///…/Migration_Architecture_Design.html</code>
+</footer>
+<script>mermaid.initialize({startOnLoad:true,theme:'dark',securityLevel:'loose'});</script>
+</body>
+</html>

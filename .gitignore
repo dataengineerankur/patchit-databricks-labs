@@ -1,0 +1,51 @@
+# Secrets / credentials
+.env
+*.env
+*.pem
+*.key
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# IDEs
+.idea/
+.cursor/
+*.iml
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfvars
+!*.tfvars.example
+
+# Node
+node_modules/
+dist/
+*.js.map
+cdk.out/
+
+# Binaries / installers
+*.pkg
+*.dmg
+*.exe
+
+# Large files / PDFs / images (not needed in repo)
+*.pdf
+*.avif
+*.png
+*.jpg
+*.jpeg
+agent_generation.log
+
+# Airflow logs (local only)
+**/logs/dag_id=*/
+**/logs/scheduler/
