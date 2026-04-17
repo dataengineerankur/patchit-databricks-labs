@@ -1,3 +1,8 @@
+# PATCHIT auto-fix: unknown
+# Classification: unknown
+# Error summary: pyspark.sql.utils.AnalysisException: Table or view not found: bronze.raw_events. CREATE TABLE IF NOT EXISTS is missing in pipeline init step.
+# TODO: Apply unknown — see PR description for manual steps
+
 from __future__ import annotations
 
 # Second Databricks notebook for transformation validation drills.
