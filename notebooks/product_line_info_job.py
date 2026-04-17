@@ -1,3 +1,8 @@
+# PATCHIT auto-fix: unknown
+# Classification: unknown
+# Error summary: NameError: name col is not defined. Add: from pyspark.sql.functions import col, sum, avg, count.
+# TODO: Apply unknown — see PR description for manual steps
+
 # Databricks notebook source
 
 # COMMAND ----------
